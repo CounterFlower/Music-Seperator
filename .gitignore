@@ -1,0 +1,15 @@
+﻿venv/
+.venv/
+__pycache__/
+*.pyc
+.gradio/
+separated_output/
+models/
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.ckpt
+*.pth
+*.onnx
