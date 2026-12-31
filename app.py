@@ -1,19 +1,27 @@
 ﻿import os
+import sys
 import shutil
-import subprocess
 import torch
 import gradio as gr
 import static_ffmpeg
+from demucs_infer.separate import main as demucs_main
 from audio_separator.separator import Separator
 
 static_ffmpeg.add_paths()
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-BASE_OUT = os.path.abspath("separated_output")
+BATCH_SIZE = 4 if DEVICE == "cuda" else 1
+IN_COLAB = "COLAB_RELEASE_TAG" in os.environ or "COLAB_GPU" in os.environ
+
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+BASE_OUT = os.path.join(APP_DIR, "separated_output")
+MODEL_DIR = os.path.join(APP_DIR, "models")
+os.makedirs(MODEL_DIR, exist_ok=True)
 
 vocal_sep = Separator(
     output_dir=BASE_OUT,
+    model_file_dir=MODEL_DIR,
     output_format="WAV",
-    mdxc_params={"overlap": 2, "batch_size": 4}
+    mdxc_params={"overlap": 2, "batch_size": BATCH_SIZE}
 )
 vocal_sep.load_model(model_filename="mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt")
 
@@ -25,24 +33,20 @@ def separate_audio(audio_path):
     track_name = os.path.splitext(os.path.basename(audio_path))[0]
     stem_folder = os.path.join(BASE_OUT, "htdemucs_6s", track_name)
 
-    # 1. Extract the 6 base stems (~9 seconds on RTX 4050)
-    subprocess.run([
-        "demucs-infer",
+    demucs_main([
         "-n", "htdemucs_6s",
         "-d", DEVICE,
         "--segment", "7",
         "-o", BASE_OUT,
         audio_path
-    ], check=True)
+    ])
 
     vocals_wav = os.path.join(stem_folder, "vocals.wav")
     lead_out = os.path.join(stem_folder, "lead_vocals.wav")
     backup_out = os.path.join(stem_folder, "backup_vocals.wav")
 
-    # 2. Split vocals.wav into Lead Vocals vs. Backup Vocals and move them into stem_folder
     sep_files = vocal_sep.separate(vocals_wav)
     for f in sep_files:
-        # Check both BASE_OUT and current working directory
         candidates = [
             f,
             os.path.join(BASE_OUT, os.path.basename(f)),
@@ -84,9 +88,16 @@ ui = gr.Interface(
         gr.Audio(label="Piano"),
         gr.Audio(label="Other / Synths"),
     ],
-    title=f"AI Stem Splitter (Running on {DEVICE.upper()})",
-    description="Upload a song to extract Lead Vocals, Backup Vocals, Drums, Bass, Guitar, Piano, and Synths."
+    title=f"AI Stem Splitter ({DEVICE.upper()})",
+    description="Extract Lead Vocals, Backup Vocals, Drums, Bass, Guitar, Piano, and Synths."
 )
 
 if __name__ == "__main__":
-    ui.launch()
+    if IN_COLAB:
+        ui.launch(share=True, debug=True)
+    else:
+        import webview
+        _, local_url, _ = ui.launch(prevent_thread_lock=True, quiet=True)
+        window = webview.create_window("AI Stem Splitter", local_url, width=1100, height=820)
+        webview.start()
+        os._exit(0)
